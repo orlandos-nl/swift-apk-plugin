@@ -4,13 +4,14 @@
 import PackageDescription
 
 let package = Package(
-    name: "native-apk",
+    name: "swift-apk-plugin",
     platforms: [
         .macOS(.v14),
         .iOS(.v17)
     ],
     products: [
-        .executable(name: "apktool", targets: ["apktool"])
+        .executable(name: "apktool", targets: ["apktool"]),
+        .plugin(name: "BundleAPK", targets: ["BundleAPK"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.3.0"),
