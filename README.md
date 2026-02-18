@@ -4,8 +4,11 @@ A Swift Package Manager plugin that builds and packages native Swift application
 
 ## Requirements
 
-- Swift 6.2+
-- The [Swift Android SDK](https://swift.org/install)
+- The latest Swift nightly
+- The [Swift Android SDK](https://swift.org/install) for your nightly
+
+> Note: The Swift Android SDK must be paired up with the same toolchain version.
+> Set your Swift toolchain version correctly as such: `swiftly run +<snapshot-version> swift package bundle-apk`
 
 The Android SDK is auto-discovered from these locations (in order):
 
@@ -111,15 +114,17 @@ The built APK is placed at `.build-apk/<product>.apk`.
 Build a release APK for ARM64:
 
 ```bash
-swift package plugin bundle-apk \
+swift package --disable-sandbox --allow-writing-to-package-directory bundle-apk \
     --product my-android-app \
     -c release
 ```
 
+> We need the sandbox disabled to call your NDK tools.
+
 Build and install on a connected device (or emulator):
 
 ```bash
-swift package plugin bundle-apk \
+swift package --disable-sandbox --allow-writing-to-package-directory bundle-apk \
     --product my-android-app \
     --install
 ```
@@ -127,7 +132,7 @@ swift package plugin bundle-apk \
 Target an older API level:
 
 ```bash
-swift package plugin bundle-apk \
+swift package --disable-sandbox --allow-writing-to-package-directory bundle-apk \
     --product my-android-app \
     --api-level 24 \
     --target-sdk 34
