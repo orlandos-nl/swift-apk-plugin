@@ -79,7 +79,9 @@ struct ApktoolPlugin: AsyncParsableCommand {
                 "--swift-sdk", sdk,
                 "-c", configuration,
                 "--scratch-path", androidBuildPath,
-                "--static-swift-stdlib"
+                "--static-swift-stdlib",
+                "--enable-dead-strip",
+                "-Xlinker", "--gc-sections", "-Xlinker", "--strip-all",
             ],
             at: packageDir
         )
@@ -162,6 +164,22 @@ struct ApktoolPlugin: AsyncParsableCommand {
         } else {
             print("  Warning: libc++_shared.so not found in Swift SDK; APK may not run correctly")
         }
+
+        // Prune libraries not in the transitive dependency closure of the product
+        print("  Pruning unused libraries...")
+        let requiredLibs = computeRequiredLibraries(startingFrom: soFiles.filter { $0.hasSuffix(".so") }, in: libDir)
+        let allBundledLibs = try fm.contentsOfDirectory(atPath: libDir.path).filter { $0.hasSuffix(".so") }
+        var prunedSize: UInt64 = 0
+        for lib in allBundledLibs where !requiredLibs.contains(lib) {
+            let path = libDir.appendingPathComponent(lib)
+            prunedSize += (try? fm.attributesOfItem(atPath: path.path)[.size] as? UInt64) ?? 0
+            try fm.removeItem(at: path)
+        }
+        print("  Removed \(allBundledLibs.count - requiredLibs.count) unused libraries (\(prunedSize / 1_048_576) MB)")
+
+        // Strip debug symbols from remaining libraries
+        print("  Stripping debug symbols...")
+        stripLibraries(in: libDir)
 
         print("[4/6] Adding native libraries...")
         try exec(["/usr/bin/zip", "-r", "-0", baseApk.path, "lib/"], at: stagingDir)
@@ -340,6 +358,69 @@ struct ApktoolPlugin: AsyncParsableCommand {
             }
         }
         return nil
+    }
+
+    // MARK: - Dependency scanning and stripping
+
+    /// Parse NEEDED entries from an ELF .so file using llvm-objdump
+    private func neededLibraries(for soPath: String) -> [String] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["llvm-objdump", "-p", soPath]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return []
+        }
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return [] }
+
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let output = String(data: data, encoding: .utf8) ?? ""
+        return output.split(separator: "\n").compactMap { line -> String? in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("NEEDED") else { return nil }
+            return trimmed.split(separator: " ").last.map(String.init)
+        }
+    }
+
+    /// Compute the transitive closure of NEEDED .so dependencies
+    private func computeRequiredLibraries(startingFrom productFiles: [String], in libDir: URL) -> Set<String> {
+        var required = Set<String>()
+        var queue = productFiles
+        while !queue.isEmpty {
+            let current = queue.removeFirst()
+            guard !required.contains(current) else { continue }
+            required.insert(current)
+            let path = libDir.appendingPathComponent(current).path
+            guard FileManager.default.fileExists(atPath: path) else { continue }
+            for lib in neededLibraries(for: path) where !required.contains(lib) {
+                queue.append(lib)
+            }
+        }
+        return required
+    }
+
+    /// Strip debug symbols from all .so files in a directory using llvm-objcopy
+    private func stripLibraries(in libDir: URL) {
+        guard let files = try? FileManager.default.contentsOfDirectory(atPath: libDir.path) else { return }
+        for file in files where file.hasSuffix(".so") {
+            let path = libDir.appendingPathComponent(file).path
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["llvm-objcopy", "--strip-all", path]
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            do {
+                try process.run()
+                process.waitUntilExit()
+            } catch {
+                // Stripping is best-effort; continue if tool not available
+            }
+        }
     }
 
     // MARK: - Debug keystore
